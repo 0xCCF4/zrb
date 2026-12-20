@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1](https://github.com/0xCCF4/zrb/compare/v0.3.0...v0.3.1) - 2026-12-20
+
+### Fixed
+
+- zrb wrong package when client and server has mismatched versions
+
 ### Fixed
 
 - noxa forced command: run the Remote's own package (`services.zrb.server.<instance>.package`),
