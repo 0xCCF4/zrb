@@ -30,13 +30,28 @@ let
     };
   };
 
+  # Stand-in for the Remote's zrb package: a derivation, so `types.package` accepts it.
+  fakeWrapped = pkgs.runCommand "fake-zrb-wrapped" { } "touch $out";
+
   # Fake nodes used to test toUser derivation without a real multi-node eval.
   # Each entry mirrors the shape of the evaluated NixOS config that the noxa
   # framework provides as the `nodes` specialArg (flat, no `.configuration` wrapper).
+  # `package` stands in for the Remote's zrb package (client.nix/server.nix default:
+  # zrb-wrapped), which the forced command must run instead of `pkgs.zrb`.
   fakeNodes = {
     backup-server.services.zrb.server.main = {
       enable = true;
       user = "zrb-remote";
+      package = fakeWrapped;
+    };
+  };
+
+  # Same, but the Remote's server instance is disabled: nothing is derived from it.
+  fakeNodesServerDisabled = {
+    backup-server.services.zrb.server.main = {
+      enable = false;
+      user = "zrb-remote";
+      package = fakeWrapped;
     };
   };
 
@@ -309,6 +324,37 @@ let
     }
   ];
 
+  # Same, but the Remote's instance is disabled: the derived values fall back.
+  noxaServerDisabledCfg = mkNixosWithArgs { nodes = fakeNodesServerDisabled; } [
+    nixosModules.noxa
+    stubNoxaModule
+    {
+      services.zrb.client = {
+        enable = true;
+        sourceName = "my-laptop";
+        remotes.backup-server = {
+          noxa = {
+            enable = true;
+            toNode = "backup-server";
+            serverInstance = "main";
+          };
+        };
+        datasets."tank/home"."backup-server" = "pool/home";
+        retention = { recent = 7; weeklyForDays = 30; monthlyForDays = 365; };
+        jobs.daily = { onCalendar = "daily"; datasets = [ "tank/home" ]; };
+      };
+    }
+  ];
+
+  # The forced command this client grants to the Remote's zrb user, and what it must be:
+  # the Remote's own (wrapped) package, not the unwrapped pkgs.zrb, because the forced
+  # command inherits sshd's PATH, which carries neither zfs nor ssh.
+  noxaGrantCommands = noxaCfg.ssh.grants."zrb-backup-server".commands { inherit pkgs; };
+  expectedGrantCommand = pkgs.writeShellApplication {
+    name = "zrb-ssh-command-entry-backup-server";
+    text = "exec ${fakeWrapped}/bin/zrb server --client my-laptop --config /etc/zrb/main/server.toml";
+  };
+
   # ── Assertions ─────────────────────────────────────────────────────────────
 
   serverAuthKeys = serverCfg.users.users.zrb.openssh.authorizedKeys.keys;
@@ -501,6 +547,29 @@ let
     (lib.assertMsg
       (noxaCfg.ssh.grants."zrb-backup-server".to.user == "zrb-remote")
       "noxa grant to.user not derived from nodes config")
+
+    # noxa: the forced command runs the Remote's own package, not the unwrapped pkgs.zrb.
+    # sshd's PATH carries neither zfs nor ssh, so only the Remote's wrapped package gets
+    # past zrb's startup zfs version check.
+    (lib.assertMsg
+      (noxaCfg.services.zrb.client.remotes."backup-server".serverPackage == fakeWrapped)
+      "noxa remote serverPackage not derived from nodes config")
+
+    # noxa: the grant command is built from that package (drvPath equality, so a revert
+    # to `pkgs.zrb` in the grant builder fails here)
+    (lib.assertMsg
+      ((builtins.head noxaGrantCommands).command.drvPath == expectedGrantCommand.drvPath)
+      "noxa grant command does not run the Remote's own zrb package")
+
+    # noxa: a disabled Remote instance contributes nothing, the defaults stay
+    (lib.assertMsg
+      (noxaServerDisabledCfg.services.zrb.client.remotes."backup-server".serverPackage
+        == noxaServerDisabledCfg.services.zrb.client.package)
+      "noxa remote serverPackage must fall back to the client package when the instance is disabled")
+
+    (lib.assertMsg
+      (noxaServerDisabledCfg.ssh.grants."zrb-backup-server".to.user == "zrb")
+      "noxa grant to.user must fall back to \"zrb\" when the instance is disabled")
 
     # noxa: remote host defaulted to grant name
     (lib.assertMsg

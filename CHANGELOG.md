@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- noxa forced command: run the Remote's own package (`services.zrb.server.<instance>.package`),
+  not the unwrapped `pkgs.zrb`. The forced command inherits sshd's `PATH`, which has no
+  `zfs`, so the server died in zrb's startup zfs version check and the client could only
+  report `reading version ServerStatus: I/O error: connection closed mid-message`.
+
 ## [0.3.0](https://github.com/0xCCF4/zrb/compare/v0.2.0...v0.3.0) - 2026-06-01
 
 ### Fixed

@@ -8,36 +8,49 @@ in
 
   # Extend the remotes submodule with noxa client-side SSH options.
   options.services.zrb.client.remotes = mkOption {
-    type = types.attrsOf (types.submodule ({ name, config, ... }: {
-      options = with types; {
-        noxa = {
-          enable = mkEnableOption "noxa SSH integration for this remote";
-          toNode = mkOption {
-            type = str;
-            description = "noxa node name of the Remote.";
-            example = "backup-server";
+    type = types.attrsOf (types.submodule ({ name, config, ... }:
+      let
+        remoteServer = nodes.${config.noxa.toNode}.services.zrb.server.${config.noxa.serverInstance};
+        remoteServerKnown =
+          nodes ? ${config.noxa.toNode}
+          && nodes.${config.noxa.toNode}.services.zrb.server ? ${config.noxa.serverInstance}
+          && remoteServer.enable;
+      in
+      {
+        options = with types; {
+          noxa = {
+            enable = mkEnableOption "noxa SSH integration for this remote";
+            toNode = mkOption {
+              type = str;
+              description = "noxa node name of the Remote.";
+              example = "backup-server";
+            };
+            toUser = mkOption {
+              type = str;
+              default = "zrb";
+              description = "zrb system user on the Remote. Defaults to \"zrb\"; override when the server uses a custom user.";
+            };
+            serverInstance = mkOption {
+              type = str;
+              description = "Name of the services.zrb.server instance on the Remote. Determines the config path /etc/zrb/<serverInstance>/server.toml.";
+              example = "main";
+            };
           };
-          toUser = mkOption {
-            type = str;
-            default = "zrb";
-            description = "zrb system user on the Remote. Defaults to \"zrb\"; override when the server uses a custom user.";
-          };
-          serverInstance = mkOption {
-            type = str;
-            description = "Name of the services.zrb.server instance on the Remote. Determines the config path /etc/zrb/<serverInstance>/server.toml.";
-            example = "main";
+
+          serverPackage = mkOption {
+            type = package;
+            internal = true;
+            default = cfg.package;
+            defaultText = literalExpression "config.services.zrb.client.package";
+            description = "The zrb package that runs the SSH forced command on the Remote.";
           };
         };
-      };
-      config = mkIf config.noxa.enable {
-        noxa.toUser = mkIf
-          (nodes ? ${config.noxa.toNode}
-            && nodes.${config.noxa.toNode}.services.zrb.server ? ${config.noxa.serverInstance}
-            && nodes.${config.noxa.toNode}.services.zrb.server.${config.noxa.serverInstance}.enable)
-          (mkDefault nodes.${config.noxa.toNode}.services.zrb.server.${config.noxa.serverInstance}.user);
-        host = mkDefault "zrb-${name}";
-      };
-    }));
+        config = mkIf config.noxa.enable {
+          noxa.toUser = mkIf remoteServerKnown (mkDefault remoteServer.user);
+          serverPackage = mkIf remoteServerKnown (mkDefault remoteServer.package);
+          host = mkDefault "zrb-${name}";
+        };
+      }));
   };
 
   # Extend the server instance submodule with a noxa auto-population toggle and
@@ -101,7 +114,7 @@ in
             {
               command = pkgs.writeShellApplication {
                 name = "zrb-ssh-command-entry-${remoteName}";
-                text = "exec ${pkgs.zrb}/bin/zrb server --client ${cfg.sourceName} --config /etc/zrb/${remoteCfg.noxa.serverInstance}/server.toml";
+                text = "exec ${remoteCfg.serverPackage}/bin/zrb server --client ${cfg.sourceName} --config /etc/zrb/${remoteCfg.noxa.serverInstance}/server.toml";
               };
               passParameters = false;
             }
